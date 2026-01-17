@@ -1,193 +1,212 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from './supabaseClient';
+import React, { useState, useEffect, useRef } from 'react';
 
 export default function App() {
-  const [bounce, setBounce] = useState(false);
-  const [stickers, setStickers] = useState([]);
-  const [plantHeight, setPlantHeight] = useState(10);
-  const [lastWatered, setLastWatered] = useState(0);
-  const [bgGradient, setBgGradient] = useState('linear-gradient(to top, #fff0f5, #fff0f5)');
+  // Physics State
+  const [tofu, setTofu] = useState({ x: window.innerWidth / 3, y: 200, vx: 0, vy: 0, w: 96, h: 96 });
+  const [rock, setRock] = useState({ x: window.innerWidth * 2/3, y: 200, vx: 0, vy: 0, w: 80, h: 80 });
+  const [flies, setFlies] = useState([]);
+  const [dragTarget, setDragTarget] = useState(null); 
+  const [squish, setSquish] = useState({ x: 1, y: 1 });
+  
+  const reqRef = useRef();
+  const stateRef = useRef({ tofu, rock, flies: [] });
+  const dragRef = useRef({ startX: 0, startY: 0, lastX: 0, lastY: 0 });
 
-  // Mood Configs
-  const MOODS = {
-    happy: { color: '#fef3c7', top: '#fcd34d', label: '☀️' }, // Warm Yellow
-    calm: { color: '#e0f2fe', top: '#7dd3fc', label: '☁️' },  // Soft Blue
-    gloomy: { color: '#f3e8ff', top: '#d8b4fe', label: '🌧️' }, // Purple
-    angry: { color: '#ffe4e6', top: '#fda4af', label: '⚡' },  // Red/Pink
-  };
-
-  const EMOJIS = ['🌸', '✨', '🍄', '🍡', '🍵', '🐱', '💖', '⭐', '🍓', '🎀'];
+  // Constants
+  const GRAVITY = 0.8;
+  const FLOOR_LEVEL = window.innerHeight - 100;
 
   useEffect(() => {
-    // 1. Fetch initial data
-    const fetchData = async () => {
-      const { data: sData } = await supabase.from('stickers').select('*').limit(50);
-      if (sData) setStickers(sData);
-
-      const { data: gData } = await supabase.from('garden').select('height').eq('id', 1).single();
-      if (gData) setPlantHeight(gData.height);
-
-      updateWeather();
-    };
-    fetchData();
-
-    // 2. Subscribe to EVERYTHING
-    const channel = supabase
-      .channel('uwu-updates')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'stickers' }, (payload) => {
-        setStickers((prev) => [payload.new, ...prev].slice(0, 50));
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'garden' }, (payload) => {
-        setPlantHeight(payload.new.height);
-      })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'moods' }, () => {
-        // When a new mood comes in, recalculate the weather
-        updateWeather();
-      })
-      .subscribe();
-
-    return () => supabase.removeChannel(channel);
+    // Init Fireflies
+    const initialFlies = Array.from({ length: 15 }).map(() => ({
+      id: Math.random(),
+      x: Math.random() * window.innerWidth,
+      y: Math.random() * (window.innerHeight - 200),
+      vx: (Math.random() - 0.5) * 2,
+      vy: (Math.random() - 0.5) * 2,
+      phase: Math.random() * Math.PI * 2
+    }));
+    setFlies(initialFlies);
+    stateRef.current.flies = initialFlies;
   }, []);
 
-  const updateWeather = async () => {
-    const { data } = await supabase.from('moods').select('vote').order('created_at', { ascending: false }).limit(20);
-    if (!data || data.length === 0) return;
+  useEffect(() => {
+    const loop = () => {
+      let { tofu, rock, flies } = stateRef.current;
+      
+      // --- Entity Physics (Tofu/Rock) ---
+      const updateEntity = (ent, name, bounce, friction) => {
+        if (dragTarget === name) return ent; 
 
-    // Calculate dominant mood
-    const counts = data.reduce((acc, curr) => {
-      acc[curr.vote] = (acc[curr.vote] || 0) + 1;
-      return acc;
-    }, {});
-    
-    const dominant = Object.keys(counts).reduce((a, b) => counts[a] > counts[b] ? a : b);
-    const theme = MOODS[dominant];
-    
-    // Smooth transition
-    setBgGradient(`linear-gradient(to top, ${theme.color}, ${theme.top})`);
-  };
+        ent.vy += GRAVITY;
+        ent.vx *= friction;
+        ent.vy *= friction;
+        ent.x += ent.vx;
+        ent.y += ent.vy;
 
-  const handleVote = async (mood) => {
-    await supabase.from('moods').insert([{ vote: mood }]);
-    // Optimistic update handled by subscription or visual feedback could go here
-  };
+        if (ent.y > FLOOR_LEVEL) {
+          ent.y = FLOOR_LEVEL;
+          ent.vy *= -bounce;
+          if (name === 'tofu' && Math.abs(ent.vy) > 5) {
+            setSquish({ x: 1.3, y: 0.7 });
+            setTimeout(() => setSquish({ x: 1, y: 1 }), 150);
+          }
+        }
+        if (ent.x < 50 || ent.x > window.innerWidth - 50) {
+          ent.vx *= -bounce;
+          ent.x = ent.x < 50 ? 50 : window.innerWidth - 50;
+        }
+        if (Math.abs(ent.vx) < 0.1) ent.vx = 0;
+        if (Math.abs(ent.vy) < 0.1 && ent.y === FLOOR_LEVEL) ent.vy = 0;
+        return ent;
+      };
 
-  const handleBoop = (e) => {
+      // --- Firefly Physics (Wandering) ---
+      flies.forEach(f => {
+        f.x += f.vx;
+        f.y += f.vy;
+        
+        // Gentle wander
+        f.vx += (Math.random() - 0.5) * 0.1;
+        f.vy += (Math.random() - 0.5) * 0.1;
+        
+        // Keep in bounds (soft bounce)
+        if (f.x < 0 || f.x > window.innerWidth) f.vx *= -1;
+        if (f.y < 0 || f.y > window.innerHeight - 50) f.vy *= -1;
+        
+        // Speed limit
+        const speed = Math.sqrt(f.vx*f.vx + f.vy*f.vy);
+        if (speed > 2) { f.vx *= 0.9; f.vy *= 0.9; }
+      });
+
+      // --- Collision (Tofu vs Rock) ---
+      const dx = tofu.x - rock.x;
+      const dy = tofu.y - rock.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const minDist = 80;
+
+      if (dist < minDist) {
+        const angle = Math.atan2(dy, dx);
+        const force = (minDist - dist) * 0.1;
+        const pushX = Math.cos(angle) * force;
+        const pushY = Math.sin(angle) * force;
+
+        if (dragTarget !== 'tofu') { tofu.vx += pushX; tofu.vy += pushY; }
+        if (dragTarget !== 'rock') { rock.vx -= pushX; rock.vy -= pushY; }
+      }
+
+      // Update State Refs
+      const nextTofu = updateEntity({ ...tofu }, 'tofu', 0.7, 0.98);
+      const nextRock = updateEntity({ ...rock }, 'rock', 0.3, 0.90);
+      
+      stateRef.current.tofu = nextTofu;
+      stateRef.current.rock = nextRock;
+      
+      // Trigger Render
+      setTofu(nextTofu);
+      setRock(nextRock);
+      setFlies([...flies]); // Trigger re-render for flies
+
+      reqRef.current = requestAnimationFrame(loop);
+    };
+
+    reqRef.current = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(reqRef.current);
+  }, [dragTarget]);
+
+  // ... (Mouse Handlers remain same)
+  const handleMouseDown = (e, target) => {
     e.stopPropagation();
-    setBounce(true);
-    setTimeout(() => setBounce(false), 500);
+    setDragTarget(target);
+    dragRef.current = { startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY };
+    if (target === 'tofu') setSquish({ x: 0.9, y: 1.1 });
   };
 
-  const handlePlaceSticker = async (e) => {
-    // Only place sticker if clicking "sky" (not UI elements)
-    if (e.target.closest('button')) return;
-
-    const x = (e.clientX / window.innerWidth) * 100;
-    const y = (e.clientY / window.innerHeight) * 100;
-    const emoji = EMOJIS[Math.floor(Math.random() * EMOJIS.length)];
-    const tempSticker = { id: Date.now(), x, y, emoji };
-    setStickers((prev) => [tempSticker, ...prev].slice(0, 50));
-    await supabase.from('stickers').insert([{ x, y, emoji }]);
+  const handleMouseMove = (e) => {
+    if (dragTarget) {
+      const dx = e.clientX - dragRef.current.lastX;
+      const dy = e.clientY - dragRef.current.lastY;
+      const entity = stateRef.current[dragTarget];
+      entity.x = e.clientX;
+      entity.y = e.clientY;
+      entity.vx = dx * 0.5;
+      entity.vy = dy * 0.5;
+      dragRef.current.lastX = e.clientX;
+      dragRef.current.lastY = e.clientY;
+    }
   };
 
-  const waterPlant = async (e) => {
-    e.stopPropagation();
-    const now = Date.now();
-    if (now - lastWatered < 5000) return; 
-
-    setLastWatered(now);
-    const newHeight = plantHeight + 2;
-    setPlantHeight(newHeight); 
-
-    await supabase.rpc('increment_garden_height', { amount: 2 });
+  const handleMouseUp = () => {
+    setDragTarget(null);
+    setSquish({ x: 1, y: 1 });
   };
 
   return (
     <div 
-      onClick={handlePlaceSticker}
-      className="min-h-screen flex flex-col items-center justify-center select-none overflow-hidden relative cursor-crosshair transition-[background-image] duration-[3000ms] ease-in-out"
-      style={{ backgroundImage: bgGradient }}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      className="min-h-screen bg-[#fff0f5] overflow-hidden relative cursor-crosshair select-none"
     >
-      
-      {/* Weather Widget (Top Left) */}
-      <div className="absolute top-10 left-10 z-30 flex flex-col gap-2">
-        <span className="text-[10px] text-[#8a5a5a] font-bold uppercase opacity-40 tracking-widest pl-1">
-          Vibe Check
-        </span>
-        <div className="bg-white/40 backdrop-blur-sm p-2 rounded-2xl flex gap-2 shadow-sm">
-          {Object.keys(MOODS).map((m) => (
-            <button
-              key={m}
-              onClick={(e) => { e.stopPropagation(); handleVote(m); }}
-              className="w-8 h-8 rounded-full hover:bg-white/80 flex items-center justify-center transition-all hover:scale-110 active:scale-90"
-              title={m}
-            >
-              {MOODS[m].label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Floor */}
+      <div className="absolute bottom-0 w-full h-[100px] bg-[#ffb7b2] opacity-50"></div>
 
-      {/* Stickers Layer */}
-      {stickers.map((s) => (
+      {/* Fireflies Layer */}
+      {flies.map(f => (
         <div
-          key={s.id}
-          className="absolute text-2xl animate-pop-in pointer-events-none opacity-80"
-          style={{ left: `${s.x}%`, top: `${s.y}%`, transform: 'translate(-50%, -50%)' }}
-        >
-          {s.emoji}
-        </div>
+          key={f.id}
+          className="absolute w-2 h-2 bg-yellow-200 rounded-full blur-[1px] animate-pulse transition-transform duration-100 linear"
+          style={{
+            left: f.x,
+            top: f.y,
+            boxShadow: '0 0 10px 2px rgba(253, 224, 71, 0.6)'
+          }}
+        />
       ))}
 
-      {/* The Blob */}
-      <div 
-        onClick={handleBoop}
-        className={`
-          relative z-10
-          w-64 h-64 bg-[#ffb7b2] rounded-[40%_60%_70%_30%/40%_50%_60%_50%] 
-          shadow-[0_20px_40px_rgba(255,183,178,0.4)]
-          flex items-center justify-center
-          cursor-pointer transition-all duration-500
-          ${bounce ? 'scale-110 rotate-3' : 'hover:scale-105'}
-          animate-blob
-        `}
+      {/* Rock */}
+      <div
+        onMouseDown={(e) => handleMouseDown(e, 'rock')}
+        className="absolute w-20 h-20 bg-gray-400 border-4 border-gray-600 rounded-[40%_50%_60%_40%] flex items-center justify-center cursor-grab active:cursor-grabbing shadow-lg origin-center z-10"
+        style={{
+          left: rock.x - 40,
+          top: rock.y - 80,
+          transform: `rotate(${rock.vx * 5}deg)`
+        }}
       >
-        <div className="flex flex-col items-center gap-2">
-          <div className="flex gap-8">
-            <div className="w-4 h-4 bg-[#8a5a5a] rounded-full animate-blink"></div>
-            <div className="w-4 h-4 bg-[#8a5a5a] rounded-full animate-blink"></div>
-          </div>
-          <div className={`w-8 h-4 border-b-4 border-[#8a5a5a] rounded-full transition-all ${bounce ? 'h-6 border-b-8' : ''}`}></div>
+        <div className="flex gap-2 mt-4">
+           <div className="w-4 h-4 bg-white rounded-full flex items-center justify-center">
+             <div className="w-1 h-1 bg-black rounded-full"></div>
+           </div>
+           <div className="w-5 h-5 bg-white rounded-full flex items-center justify-center">
+             <div className="w-1.5 h-1.5 bg-black rounded-full"></div>
+           </div>
         </div>
       </div>
 
-      <h1 className="mt-12 text-[#8a5a5a] font-bold text-2xl tracking-wide opacity-50 lowercase z-10 pointer-events-none">
-        {bounce ? 'uwu' : 'poke me'}
-      </h1>
-
-      {/* The Garden (Bottom Right) */}
-      <div className="absolute bottom-10 right-10 z-20 flex flex-col items-center gap-4">
-        <div className="relative flex flex-col items-center justify-end h-64 w-32 pb-4 pointer-events-none">
-          {/* The Plant */}
-          <div 
-            className="w-4 bg-green-400 rounded-full transition-all duration-1000 ease-out relative"
-            style={{ height: `${Math.min(plantHeight, 200)}px` }}
-          >
-            <div className="absolute top-0 -left-4 text-2xl animate-bounce">🍃</div>
-            <div className="absolute top-1/2 -right-4 text-2xl animate-bounce [animation-delay:0.5s]">🍃</div>
+      {/* Tofu */}
+      <div
+        onMouseDown={(e) => handleMouseDown(e, 'tofu')}
+        className="absolute w-24 h-24 bg-white border-4 border-[#8a5a5a] rounded-3xl flex items-center justify-center cursor-grab active:cursor-grabbing shadow-[0_10px_20px_rgba(0,0,0,0.1)] transition-transform duration-75 origin-bottom z-20"
+        style={{
+          left: tofu.x - 48,
+          top: tofu.y - 96,
+          transform: `scale(${squish.x}, ${squish.y}) rotate(${tofu.vx * 2}deg)`
+        }}
+      >
+        <div className="flex gap-4 mt-2">
+          <div className="w-3 h-3 bg-[#8a5a5a] rounded-full relative overflow-hidden">
+             <div className="absolute top-0 right-0 w-1 h-1 bg-white rounded-full"></div>
           </div>
-          {/* The Pot */}
-          <div className="w-16 h-12 bg-[#8a5a5a]/20 border-4 border-[#8a5a5a]/40 rounded-b-xl rounded-t-sm" />
+          <div className="w-3 h-3 bg-[#8a5a5a] rounded-full relative overflow-hidden">
+             <div className="absolute top-0 right-0 w-1 h-1 bg-white rounded-full"></div>
+          </div>
         </div>
+        <div className="absolute top-12 left-2 w-4 h-2 bg-pink-200 rounded-full blur-sm"></div>
+        <div className="absolute top-12 right-2 w-4 h-2 bg-pink-200 rounded-full blur-sm"></div>
+      </div>
 
-        <button 
-          onClick={waterPlant}
-          className="bg-white/80 hover:bg-white p-4 rounded-full shadow-lg hover:scale-110 active:scale-90 transition-all text-2xl"
-        >
-          {Date.now() - lastWatered < 5000 ? '✨' : '💧'}
-        </button>
-        <span className="text-[10px] text-[#8a5a5a] font-bold uppercase opacity-40 tracking-widest">
-          Sprout: {plantHeight}mm
-        </span>
+      <div className="absolute top-10 w-full text-center text-[#8a5a5a]/30 font-bold uppercase tracking-widest text-xs pointer-events-none">
+        Evening in the garden
       </div>
 
     </div>

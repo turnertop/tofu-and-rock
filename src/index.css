@@ -3,36 +3,7 @@
 html, body {
   margin: 0;
   padding: 0;
-  background-color: #fff0f5; /* Lavender Blush */
-  font-family: 'Varela Round', sans-serif; /* Soft rounded font */
-}
-
-@keyframes blob {
-  0% { border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%; }
-  33% { border-radius: 60% 40% 30% 70% / 60% 40% 50% 60%; }
-  66% { border-radius: 50% 60% 40% 60% / 50% 60% 30% 70%; }
-  100% { border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%; }
-}
-
-.animate-blob {
-  animation: blob 8s infinite alternate;
-}
-
-@keyframes blink {
-  0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(0.1); }
-}
-
-.animate-blink {
-  animation: blink 4s infinite;
-}
-
-@keyframes pop-in {
-  0% { transform: translate(-50%, -50%) scale(0); opacity: 0; }
-  80% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
-  100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-}
-
-.animate-pop-in {
-  animation: pop-in 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+  background-color: #fff0f5; 
+  font-family: 'Varela Round', sans-serif;
+  overflow: hidden;
 }
